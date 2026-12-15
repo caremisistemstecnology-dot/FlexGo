@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#050505">
+  <title>FlexGo — CityFit</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="assets/icon-192.png">
+  <link rel="apple-touch-icon" href="assets/icon-192.png">
+  <link rel="stylesheet" href="styles.css?v=1.0.2">
+</head>
+<body>
+  <div id="splash" aria-label="Cargando FlexGo">
+    <img src="assets/flexgo-splash.jpg" alt="FlexGo — Tu acceso en un toque. Con tecnología de Caremi Sistems Technology">
+    <div class="splash-loading">Cargando tu acceso...</div>
+  </div>
+
+  <div id="app" class="hidden">
+    <header id="topbar" class="hidden">
+      <div class="brand">
+        <img class="brand-flexgo" src="assets/flexgo-logo-wide.png" alt="FlexGo">
+        <div class="brand-city">
+          <img class="brand-cityfit" src="assets/cityfit-logo.png" alt="CityFit">
+          <div class="operator-line">Opera: <strong id="operatorName"></strong></div>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button id="alertsBtn" class="icon-btn hidden" title="Alertas" aria-label="Alertas">🔔<span id="alertsBadge" class="badge hidden">0</span></button>
+        <button id="syncBtn" class="icon-btn" title="Sincronizar" aria-label="Sincronizar">↻</button>
+        <button id="logoutBtn" class="icon-btn" title="Salir" aria-label="Salir">⇥</button>
+      </div>
+    </header>
+
+    <div id="statusBar" class="hidden"></div>
+    <main id="main"></main>
+    <button id="carsusBtn" class="carsus-fab hidden" type="button" aria-label="Ayuda de Carsus">
+      <img src="assets/carsus-icon.png" alt="">
+      <span>Carsus</span>
+    </button>
+
+    <nav id="bottomNav" class="hidden" aria-label="Secciones">
+      <button data-view="entradas"><span>✓</span>Entradas</button>
+      <button data-view="clientes"><span>👥</span>Clientes</button>
+      <button data-view="cobrar"><span>💳</span>Cobrar</button>
+      <button data-view="boutique"><span>🛍</span>Boutique</button>
+      <button data-view="corte"><span>⚖</span>Corte</button>
+      <button data-view="mas"><span>•••</span>Más</button>
+    </nav>
+  </div>
+
+  <div id="modalRoot"></div>
+  <div id="toast" class="hidden" role="status"></div>
+
+  <script src="app.js?v=1.0.2"></script>
+</body>
+</html>
