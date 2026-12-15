@@ -1,6 +1,6 @@
 'use strict';
-/* FlexGo — CityFit · v1.0.2 · Caremi Sistems Technology */
-const VERSION = '1.0.2';
+/* FlexGo — CityFit · v1.0.3 · Caremi Sistems Technology */
+const VERSION = '1.0.3';
 const CAREMI_WHATSAPP = '525647923693';
 const DEMO = new URLSearchParams(location.search).get('demo') === '1';
 
@@ -21,6 +21,7 @@ let view = 'entradas';
 let sessionDate = todayLocal();
 let syncing = false;
 let boutiqueCart = [];
+let boutiqueDate = todayLocal();
 let cobrarClientId = null;
 
 function uuid() {
@@ -993,7 +994,7 @@ function bindCobrar() {
 
 /* ---------------- Boutique ---------------- */
 function viewBoutique() {
-  const date = todayLocal();
+  const date = boutiqueDate;
   const promo = boutiquePromo(date);
   const cartTotal = boutiqueCart.reduce((sum, it) => {
     const p = (data.products || []).find(x => x.code === it.code);
@@ -1021,6 +1022,8 @@ function viewBoutique() {
       <div class="row between"><span>Subtotal</span><span>${fmtMoney(cartTotal)}</span></div>
       ${discount ? `<div class="row between"><span>Promoción</span><span style="color:var(--neon)">−${fmtMoney(discount)}</span></div>` : ''}
       <div class="row between"><span>Total</span><span class="total-big">${fmtMoney(cartTotal - discount)}</span></div>
+      <label class="field">Fecha de captura<input type="date" id="bouDate" value="${boutiqueDate}" max="${todayLocal()}"></label>
+      ${boutiqueDate !== todayLocal() ? `<p class="small" style="color:var(--neon)">Capturando venta del ${esc(boutiqueDate)}: cae en el corte de ese día.</p>` : ''}
       <label class="field">Forma de pago<select id="bouMethod"><option value="efectivo">Efectivo</option><option value="tarjeta">Tarjeta</option><option value="transferencia">Transferencia</option></select></label>
       <button class="btn primary block" id="bouSell" ${!boutiqueCart.length || licenseBlocked() ? 'disabled' : ''}>Vender y generar ticket</button>
     </div>`;
@@ -1497,12 +1500,15 @@ function bindView() {
     bindBoutiqueButtons();
     document.querySelectorAll('[data-cart-inc]').forEach(b => b.onclick = () => { const it = boutiqueCart.find(x => x.code === b.dataset.cartInc); if (it) it.quantity++; render(); });
     document.querySelectorAll('[data-cart-dec]').forEach(b => b.onclick = () => { const it = boutiqueCart.find(x => x.code === b.dataset.cartDec); if (it) { it.quantity--; if (it.quantity <= 0) boutiqueCart = boutiqueCart.filter(x => x.code !== it.code); } render(); });
+    const bouDate = $('#bouDate');
+    if (bouDate) bouDate.onchange = e => { boutiqueDate = e.target.value && e.target.value <= todayLocal() ? e.target.value : todayLocal(); render(); };
     const sell = $('#bouSell');
     if (sell) sell.onclick = async () => {
       const items = boutiqueCart.map(it => ({ code: it.code, quantity: it.quantity }));
       const method = $('#bouMethod').value;
-      const op = queueOperation('boutiqueSale', { date: todayLocal(), paymentMethod: method, items }, queued => {
-        const promo = boutiquePromo(todayLocal());
+      const saleDate = boutiqueDate <= todayLocal() ? boutiqueDate : todayLocal();
+      const op = queueOperation('boutiqueSale', { date: saleDate, paymentMethod: method, items }, queued => {
+        const promo = boutiquePromo(saleDate);
         let base = 0, discount = 0; const lines = [];
         items.forEach(it => {
           const p = (data.products || []).find(x => x.code === it.code);
@@ -1512,9 +1518,10 @@ function bindView() {
           base += lb; discount += ld; p.stock -= it.quantity;
           lines.push({ type: 'boutique', refId: p.code, description: p.name, quantity: it.quantity, baseCents: lb, discountCents: ld, amountCents: lb - ld });
         });
-        data.payments.push({ uuid: queued.uuid, folio: 0, date: todayLocal(), createdAt: queued.createdAt, clientId: '', clientName: '', conceptType: 'boutique', conceptId: '', description: 'City Boutique', baseCents: base, promoId: promo ? promo.id : '', promoName: promo ? promo.name : '', discountCents: discount, totalCents: base - discount, paymentMethod: method, operatorName: operator.name, status: 'activo', items: lines });
+        data.payments.push({ uuid: queued.uuid, folio: 0, date: saleDate, createdAt: queued.createdAt, clientId: '', clientName: '', conceptType: 'boutique', conceptId: '', description: 'City Boutique', baseCents: base, promoId: promo ? promo.id : '', promoName: promo ? promo.name : '', discountCents: discount, totalCents: base - discount, paymentMethod: method, operatorName: operator.name, status: 'activo', items: lines });
       });
       boutiqueCart = [];
+      boutiqueDate = todayLocal();
       await syncQueue();
       const payment = (data.payments || []).find(p => p.uuid === op.uuid);
       if (payment) openTicket(payment);
