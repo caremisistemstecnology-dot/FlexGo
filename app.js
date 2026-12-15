@@ -1,6 +1,6 @@
 'use strict';
-/* FlexGo — CityFit · v1.0.3 · Caremi Sistems Technology */
-const VERSION = '1.0.3';
+/* FlexGo — CityFit · v1.0.5 · Caremi Sistems Technology */
+const VERSION = '1.0.5';
 const CAREMI_WHATSAPP = '525647923693';
 const DEMO = new URLSearchParams(location.search).get('demo') === '1';
 
@@ -23,6 +23,8 @@ let syncing = false;
 let boutiqueCart = [];
 let boutiqueDate = todayLocal();
 let cobrarClientId = null;
+let photoCache = store.get('photoCache', {});
+let photoLoading = new Set();
 
 function uuid() {
   if (crypto.randomUUID) return crypto.randomUUID();
@@ -42,7 +44,7 @@ function cents(v) { return Math.round(Number(String(v || '').replace(/[^0-9.]/g,
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 function norm(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim(); }
 function $(sel) { return document.querySelector(sel); }
-function saveAll() { store.set('operator', operator); store.set('data', data); store.set('queue', queue); store.set('session', session); }
+function saveAll() { store.set('operator', operator); store.set('data', data); store.set('queue', queue); store.set('session', session); store.set('photoCache', photoCache); }
 function toast(msg, bad = false) {
   const t = $('#toast'); t.textContent = msg; t.classList.toggle('bad', bad); t.classList.remove('hidden');
   setTimeout(() => t.classList.add('hidden'), 3200);
@@ -72,6 +74,44 @@ function licenseText() {
   return 'registro pendiente del dispositivo';
 }
 
+function clientPhotoSrc(c) {
+  if (!c) return '';
+  if (c.photoData) return c.photoData;
+  const cached = photoCache[c.id];
+  if (cached && cached.dataUrl && (!c.photoId || cached.photoId === c.photoId)) return cached.dataUrl;
+  if (c.photoUrl && /^(data:image\/|https?:)/.test(c.photoUrl)) return c.photoUrl;
+  return '';
+}
+function avatarHtml(c, cls = '') {
+  const src = clientPhotoSrc(c);
+  const initial = esc(String(c && c.name || '?').slice(0, 1));
+  return `<div class="avatar ${cls}" data-photo-client="${esc(c && c.id || '')}" data-photo-id="${esc(c && c.photoId || '')}">${src ? `<img src="${esc(src)}" alt="Foto de ${esc(c.name)}">` : initial}</div>`;
+}
+function mergePhotoCache() {
+  if (!data || !data.clients) return;
+  data.clients.forEach(c => { const src = clientPhotoSrc(c); if (src) c.photoData = src; });
+}
+async function loadClientPhotos(root = document) {
+  if (!data || !session || !navigator.onLine) return;
+  const els = [...root.querySelectorAll('[data-photo-client]')];
+  for (const el of els) {
+    const id = el.dataset.photoClient; const photoId = el.dataset.photoId || '';
+    if (!id || !photoId || el.querySelector('img') || photoLoading.has(id)) continue;
+    const cached = photoCache[id];
+    if (cached && cached.photoId === photoId && cached.dataUrl) continue;
+    photoLoading.add(id);
+    try {
+      const res = await api('clientPhoto', { clientId: id });
+      if (res.photoData) {
+        photoCache[id] = { photoId, dataUrl: res.photoData };
+        const c = clientById(id); if (c) c.photoData = res.photoData;
+        document.querySelectorAll(`[data-photo-client="${CSS.escape(id)}"]`).forEach(x => { x.innerHTML = `<img src="${res.photoData}" alt="Foto del cliente">`; });
+        saveAll();
+      }
+    } catch (e) { /* la foto se reintenta al volver a abrir */ }
+    photoLoading.delete(id);
+  }
+}
 /* ---------------- API ---------------- */
 async function api(action, payload = {}) {
   if (connection && connection.demo) return DemoBackend.handle(action, payload);
@@ -132,7 +172,7 @@ async function refresh(forceLicenseRefresh = false) {
     const res = await api('bootstrap', { forceLicenseRefresh });
     data = res.data;
     if (data.sessionDate) sessionDate = data.sessionDate;
-    saveAll(); render(); setStatus();
+    mergePhotoCache(); saveAll(); render(); setStatus(); loadClientPhotos();
     if (openTicketUuid) {
       const p = (data.payments || []).find(x => x.uuid === openTicketUuid);
       if (p && p.folio) openTicket(p);
@@ -151,7 +191,7 @@ const DemoBackend = {
       config: {
         businessName: 'CityFit', address: 'Av. Ilhuicamina (Calle 24) #79, Col. Maravillas, Cd. Neza', whatsapp: '5571326374',
         prices: { diaCents: 6000, semanaCents: 20000, mesCents: 45000, anualCents: 450000, sabatinaZumbaCents: 7000, sabatinaEspecialCents: 9000 },
-        bicycles: 12, releaseMinutes: 10, promoAlertDays: 3, expiryWarningDays: 3, pushVapidPublicKey: '', pushConfigured: false
+        bicycles: 12, releaseMinutes: 10, promoAlertDays: 3, expiryWarningDays: 3, boutiqueNextCode: '0340', pushVapidPublicKey: '', pushConfigured: false
       },
       operators: [
         { id: 'op-mariana', name: 'Mariana', admin: true },
@@ -231,6 +271,7 @@ const DemoBackend = {
   },
   async handle(action, payload) {
     if (!this.state) this.seed();
+    if (action === 'clientPhoto') { const c = this.state.clients.find(x => x.id === payload.clientId); return { ok: true, photoData: c ? (c.photoData || '') : '' }; }
     if (action === 'operators') return { ok: true, operators: this.state.operators, license: this.license() };
     if (action === 'login') {
       const op = this.state.operators.find(o => o.id === payload.operatorId);
@@ -268,12 +309,12 @@ const DemoBackend = {
     if (o.type === 'createClient') {
       if (st.clients.some(c => c.key4 === p.key4 && c.active)) throw new Error('Esa clave de 4 dígitos ya está asignada');
       const id = 'cli-' + uuid();
-      st.clients.push({ id, name: p.name, phone: p.phone || '', birthDate: p.birthDate || '', emergencyContact: p.emergencyContact || '', key4: p.key4, photoUrl: '', active: true });
+      st.clients.push({ id, name: p.name, phone: p.phone || '', birthDate: p.birthDate || '', emergencyContact: p.emergencyContact || '', key4: p.key4, photoUrl: '', photoId: p.photoData ? 'demo-photo-' + id : '', hasPhoto: !!p.photoData, photoData: p.photoData || '', active: true });
       return { clientId: id, key4: p.key4 };
     }
     if (o.type === 'updateClient') {
       const c = findClient(p.clientId); if (!c) throw new Error('Cliente no encontrado');
-      Object.assign(c, { name: p.name ?? c.name, phone: p.phone ?? c.phone, birthDate: p.birthDate ?? c.birthDate, emergencyContact: p.emergencyContact ?? c.emergencyContact, key4: p.key4 ?? c.key4, active: p.active ?? c.active });
+      Object.assign(c, { name: p.name ?? c.name, phone: p.phone ?? c.phone, birthDate: p.birthDate ?? c.birthDate, emergencyContact: p.emergencyContact ?? c.emergencyContact, key4: p.key4 ?? c.key4, active: p.active ?? c.active }); if (p.photoData !== undefined) { c.photoData = p.photoData || ''; c.hasPhoto = !!p.photoData; c.photoId = p.photoData ? 'demo-photo-' + c.id : ''; }
       return { clientId: c.id };
     }
     if (o.type === 'subscriptionPayment') {
@@ -383,10 +424,12 @@ const DemoBackend = {
     }
     if (o.type === 'upsertProduct') {
       if (!op.admin) throw new Error('No disponible en esta sesión');
-      const existing = st.products.find(x => x.code === p.code);
-      if (existing) Object.assign(existing, { name: p.name, category: p.category, priceCents: p.priceCents, active: p.active !== false });
-      else st.products.push({ code: p.code, name: p.name, category: p.category, priceCents: p.priceCents, stock: p.stock || 0, active: true });
-      return { code: p.code };
+      const existing = p.code ? st.products.find(x => x.code === p.code) : null;
+      if (existing) { Object.assign(existing, { name: p.name, category: p.category, priceCents: p.priceCents, active: p.active !== false }); return { code: existing.code }; }
+      const code = nextProductCode(st.products, st.config.boutiqueNextCode);
+      st.products.push({ code, name: p.name, category: p.category, priceCents: p.priceCents, stock: p.stock || 0, active: true });
+      st.config.boutiqueNextCode = String(Number(code) + 1).padStart(4, '0');
+      return { code };
     }
     if (o.type === 'adjustStock') {
       if (!op.admin) throw new Error('No disponible en esta sesión');
@@ -580,6 +623,7 @@ function render() {
   else if (view === 'corte') main.innerHTML = viewCorte();
   else if (view === 'mas') main.innerHTML = viewMas();
   bindView();
+  loadClientPhotos();
 }
 
 function renderLoading() {
@@ -749,7 +793,7 @@ function openEntryModal(sessionId) {
     if (!client) { box.innerHTML = '<p class="small" style="color:var(--bad)">Cliente no encontrado.</p>'; payBox.innerHTML = ''; return; }
     const st = subStatus(client, session.date);
     const needsPay = session.saturday || !st.sub;
-    box.innerHTML = `<div class="card neon"><strong>${esc(client.name)}</strong> · clave ${esc(client.key4)}
+    box.innerHTML = `<div class="card neon"><div class="client-head">${avatarHtml(client)}<div><strong>${esc(client.name)}</strong> · clave ${esc(client.key4)}</div></div>
       <div style="margin-top:6px"><span class="pill ${st.cls}">${esc(st.text)}</span></div>
       ${session.saturday ? `<p class="small muted">Sabatina: todos pagan ${fmtMoney(session.costCents)} adicional.</p>` : ''}
       ${!session.saturday && !st.sub ? `<p class="small muted">Sin suscripción activa: se cobra por clase (${fmtMoney(data.config.prices.diaCents)}) o renueva en Cobrar.</p>` : ''}</div>`;
@@ -859,7 +903,7 @@ function clientListHtml(q) {
   if (!list.length) return '<p class="muted">Sin clientes.</p>';
   return list.map(c => {
     const st = subStatus(c, today);
-    return `<div class="list-item"><div class="avatar">${esc(c.name.slice(0, 1))}</div>
+    return `<div class="list-item">${avatarHtml(c)}
       <div class="grow"><strong>${esc(c.name)}</strong> <span class="pill ${st.cls}">${esc(st.text)}</span>
       <div class="small muted">Clave ${esc(c.key4)} · ${esc(c.phone || 'sin teléfono')}</div></div>
       <button class="btn small" data-client="${esc(c.id)}">Ver</button></div>`;
@@ -872,7 +916,7 @@ function openClientModal(clientId) {
   const pays = (data.payments || []).filter(p => p.clientId === c.id).slice().reverse();
   const entries = (data.entries || []).filter(e => e.clientId === c.id).slice(-8).reverse();
   openModal(`
-    <h2>${esc(c.name)}</h2>
+    <div class="client-head">${avatarHtml(c, 'large')}<div><h2>${esc(c.name)}</h2><p class="small muted" style="margin:2px 0 0">Foto del cliente</p></div></div>
     <p class="small muted">Clave <strong style="color:var(--neon);font-size:18px">${esc(c.key4)}</strong> · ${esc(c.phone || '')}<br>
     Nacimiento: ${esc(c.birthDate || '—')} · Emergencia: ${esc(c.emergencyContact || '—')}</p>
     <div class="row">
@@ -893,29 +937,69 @@ function openClientModal(clientId) {
   document.querySelectorAll('[data-ticket]').forEach(b => b.onclick = () => openTicket((data.payments || []).find(p => p.uuid === b.dataset.ticket)));
 }
 function openClientForm(existing) {
-  const c = existing || { name: '', phone: '', birthDate: '', emergencyContact: '', key4: '' };
+  const c = existing || { name: '', phone: '', birthDate: '', emergencyContact: '', key4: '', photoData: '', photoId: '', hasPhoto: false };
+  let photoData = clientPhotoSrc(c) || '';
+  let photoChanged = false;
   openModal(`
     <h2>${existing ? 'Editar cliente' : 'Nuevo cliente'}</h2>
+    <div class="photo-picker">
+      <div class="avatar large" id="cfPhotoPreview">${photoData ? `<img src="${esc(photoData)}" alt="Foto del cliente">` : esc(String(c.name || '?').slice(0, 1))}</div>
+      <div class="grow">
+        <strong>Foto del cliente</strong>
+        <p class="small muted">Opcional. Sirve para reconocerlo en recepción y al registrar su entrada.</p>
+        <div class="row"><label class="btn small primary" for="cfPhotoInput">Tomar / elegir foto</label><button class="btn small" type="button" id="cfPhotoRemove">Quitar</button></div>
+        <input type="file" id="cfPhotoInput" accept="image/*" capture="user" hidden>
+      </div>
+    </div>
     <label class="field">Nombre completo<input type="text" id="cfName" value="${esc(c.name)}"></label>
     <label class="field">Teléfono<input type="tel" id="cfPhone" value="${esc(c.phone)}"></label>
     <label class="field">Fecha de nacimiento<input type="date" id="cfBirth" value="${esc(c.birthDate)}"></label>
     <label class="field">Contacto de emergencia<input type="text" id="cfEmergency" value="${esc(c.emergencyContact)}"></label>
     <label class="field">Clave de 4 dígitos (la asigna el gimnasio)<input type="text" id="cfKey" class="keypad-input" inputmode="numeric" maxlength="4" value="${esc(c.key4)}"></label>
     <div class="row"><button class="btn primary grow" id="cfSave">Guardar</button><button class="btn" data-close>Cancelar</button></div>`);
+  const preview = $('#cfPhotoPreview');
+  const drawPreview = () => { preview.innerHTML = photoData ? `<img src="${esc(photoData)}" alt="Foto del cliente">` : esc(String($('#cfName').value || c.name || '?').slice(0, 1)); };
+  $('#cfPhotoInput').addEventListener('change', async e => {
+    const file = e.target.files && e.target.files[0]; if (!file) return;
+    try { photoData = await processClientPhoto(file); photoChanged = true; drawPreview(); }
+    catch (err) { toast('No pude procesar esa foto', true); }
+  });
+  $('#cfPhotoRemove').onclick = () => { photoData = ''; photoChanged = true; drawPreview(); };
   $('#cfSave').onclick = () => {
     const payload = { name: $('#cfName').value.trim(), phone: $('#cfPhone').value.trim(), birthDate: $('#cfBirth').value, emergencyContact: $('#cfEmergency').value.trim(), key4: $('#cfKey').value.trim() };
     if (!payload.name) return toast('Falta el nombre', true);
     if (!/^\d{4}$/.test(payload.key4)) return toast('La clave debe ser de 4 dígitos', true);
     if ((data.clients || []).some(x => x.key4 === payload.key4 && x.active && (!existing || x.id !== existing.id))) return toast('Esa clave ya está asignada', true);
+    if (!existing || photoChanged) payload.photoData = photoData || '';
     if (existing) {
-      queueOperation('updateClient', Object.assign({ clientId: existing.id }, payload), () => Object.assign(existing, payload));
+      queueOperation('updateClient', Object.assign({ clientId: existing.id }, payload), () => {
+        Object.assign(existing, payload);
+        if (photoChanged) { existing.photoData = photoData || ''; existing.hasPhoto = !!photoData; existing.photoId = photoData ? (existing.photoId || 'local-photo') : ''; photoCache[existing.id] = { photoId: existing.photoId, dataUrl: photoData || '' }; }
+      });
     } else {
       queueOperation('createClient', payload, op => {
-        data.clients.push(Object.assign({ id: 'local-' + op.uuid, photoUrl: '', active: true }, payload));
+        const local = Object.assign({ id: 'local-' + op.uuid, photoUrl: '', photoId: photoData ? 'local-photo' : '', hasPhoto: !!photoData, photoData: photoData || '', active: true }, payload);
+        data.clients.push(local);
+        if (photoData) photoCache[local.id] = { photoId: 'local-photo', dataUrl: photoData };
       });
     }
     closeModal(); toast('Cliente guardado');
   };
+}
+async function processClientPhoto(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => { const i = new Image(); i.onload = () => resolve(i); i.onerror = reject; i.src = url; });
+    const side = Math.min(img.naturalWidth, img.naturalHeight);
+    const sx = Math.floor((img.naturalWidth - side) / 2), sy = Math.floor((img.naturalHeight - side) / 2);
+    for (const [size, quality] of [[480, 0.8], [400, 0.74], [320, 0.68], [256, 0.62]]) {
+      const cv = document.createElement('canvas'); cv.width = size; cv.height = size;
+      cv.getContext('2d').drawImage(img, sx, sy, side, side, 0, 0, size, size);
+      const out = cv.toDataURL('image/jpeg', quality);
+      if (out.length <= 180000) return out;
+    }
+    throw new Error('foto grande');
+  } finally { URL.revokeObjectURL(url); }
 }
 
 /* ---------------- Cobrar ---------------- */
@@ -933,7 +1017,7 @@ function viewCobrar() {
 function cobrarBoxHtml(client, date) {
   const st = subStatus(client, date);
   return `
-    <div class="card neon"><strong>${esc(client.name)}</strong> · clave ${esc(client.key4)} <span class="pill ${st.cls}">${esc(st.text)}</span></div>
+    <div class="card neon"><div class="client-head">${avatarHtml(client)}<div><strong>${esc(client.name)}</strong> · clave ${esc(client.key4)} <span class="pill ${st.cls}">${esc(st.text)}</span></div></div></div>
     <label class="field">Tipo de suscripción
       <select id="cobrarType">
         <option value="dia">Día por clase</option>
@@ -993,6 +1077,15 @@ function bindCobrar() {
 }
 
 /* ---------------- Boutique ---------------- */
+function nextProductCode(products, configuredNext) {
+  let next = Number(configuredNext || 340);
+  if (isNaN(next) || next < 340) next = 340;
+  (products || []).forEach(p => { const n = /^\d+$/.test(String(p.code || '').trim()) ? Number(p.code) : 0; if (n >= next) next = n + 1; });
+  return String(next).padStart(4, '0');
+}
+function queuedProductCodes() {
+  return (queue || []).filter(op => op.type === 'upsertProduct' && op.payload && op.payload.code).map(op => ({ code: op.payload.code }));
+}
 function viewBoutique() {
   const date = boutiqueDate;
   const promo = boutiquePromo(date);
@@ -1041,21 +1134,22 @@ function productGridHtml(q) {
 }
 function openProductForm(existing) {
   const p = existing || { code: '', name: '', category: 'Accesorios', priceCents: 0, stock: 0 };
-  const cats = ['Gorras', 'Pans', 'Lociones', 'Perfumes', 'Bolsas', 'Mochilas', 'Petacas', 'Tenis', 'Accesorios'];
+  const cats = ['Gorras', 'Pans', 'Lociones', 'Perfumes', 'Bolsas', 'Mochilas', 'Petacas', 'Tenis', 'Accesorios', 'Bebidas'];
   openModal(`
     <h2>${existing ? 'Editar producto' : 'Nuevo producto'}</h2>
-    <label class="field">Código<input type="text" id="pfCode" value="${esc(p.code)}" ${existing ? 'readonly' : ''}></label>
+    ${existing ? `<label class="field">Código<input type="text" id="pfCode" value="${esc(p.code)}" readonly></label>` : `<label class="field">Código<input type="text" id="pfCode" value="Automático · siguiente ${esc(nextProductCode([...(data.products || []), ...queuedProductCodes()], data.config && data.config.boutiqueNextCode))}" readonly></label>`}
     <label class="field">Nombre<input type="text" id="pfName" value="${esc(p.name)}"></label>
     <label class="field">Categoría<select id="pfCat">${cats.map(c => `<option ${c === p.category ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
     <label class="field">Precio ($)<input type="number" id="pfPrice" step="0.01" value="${(p.priceCents / 100).toFixed(2)}"></label>
     ${existing ? '' : '<label class="field">Existencias iniciales<input type="number" id="pfStock" value="0"></label>'}
     <div class="row"><button class="btn primary grow" id="pfSave">Guardar</button><button class="btn" data-close>Cancelar</button></div>`);
   $('#pfSave').onclick = () => {
-    const payload = { code: $('#pfCode').value.trim(), name: $('#pfName').value.trim(), category: $('#pfCat').value, priceCents: cents($('#pfPrice').value), stock: existing ? undefined : Number($('#pfStock').value || 0) };
-    if (!payload.code || !payload.name) return toast('Falta código o nombre', true);
+    const autoCode = existing ? existing.code : nextProductCode([...(data.products || []), ...queuedProductCodes()], data.config && data.config.boutiqueNextCode);
+    const payload = { code: autoCode, autoCode: !existing, name: $('#pfName').value.trim(), category: $('#pfCat').value, priceCents: cents($('#pfPrice').value), stock: existing ? undefined : Number($('#pfStock').value || 0) };
+    if (!payload.name) return toast('Falta el nombre', true);
     queueOperation('upsertProduct', payload, () => {
       const found = (data.products || []).find(x => x.code === payload.code);
-      if (found) Object.assign(found, payload); else data.products.push(Object.assign({ active: true }, payload));
+      if (found) Object.assign(found, payload); else { data.products.push(Object.assign({ active: true }, payload)); if (data.config) data.config.boutiqueNextCode = String(Number(payload.code) + 1).padStart(4, '0'); }
     });
     closeModal(); toast('Producto guardado');
   };

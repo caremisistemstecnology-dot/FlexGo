@@ -122,3 +122,10 @@ th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spa
 .carsus-hero img { width: 112px; height: 160px; object-fit: cover; object-position: center 18%; border-radius: 16px; border: 1px solid rgba(0,255,65,.45); background: #050505; }
 .carsus-hero h2 { margin: 0 0 4px; }
 @media (max-width: 420px) { .carsus-hero { grid-template-columns: 88px 1fr; } .carsus-hero img { width: 88px; height: 132px; } }
+
+.avatar { overflow: hidden; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.avatar.large { width: 76px; height: 76px; font-size: 28px; }
+.client-head { display: flex; align-items: center; gap: 12px; }
+.photo-picker { display: flex; gap: 14px; align-items: center; background: var(--surface2); border: 1px solid var(--border); border-radius: 16px; padding: 12px; margin: 12px 0; }
+.photo-picker p { margin: 4px 0 8px; }

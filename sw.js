@@ -1,4 +1,4 @@
-const CACHE = 'flexgo-v1.0.3';
+const CACHE = 'flexgo-v1.0.5';
 const ASSETS = [
   './',
   './index.html',
